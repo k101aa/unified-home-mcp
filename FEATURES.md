@@ -98,14 +98,16 @@ step.
 
 **Create fields:** `day` (YYYY-MM-DD), `type` (`recipe` or `product`),
 `recipe_id` or `product_id`, `recipe_servings` / `product_amount`,
-`section_id` or `section` (name), `note`, `done`.
+`section_id` or `section` (name), `note`, `done`. `allow_past_prep=true`
+overrides the prep lead-time guard when the prep was already done.
 
 ### 1.6 Recipes (implemented)
 
 | Tool | Grocy endpoint | Purpose |
 |---|---|---|
-| `grocy_list_recipes` | `GET /api/objects/recipes` | Recipe names/IDs (normal recipes only) |
-| `grocy_find_recipe` | `GET /api/objects/recipes` | Exact/partial recipe lookup |
+| `grocy_list_recipes` | `GET /api/objects/recipes` | Recipe names/IDs with prep summaries (normal recipes only) |
+| `grocy_find_recipe` | `GET /api/objects/recipes` | Exact/partial lookup with prep summary |
+| `grocy_list_feasible_recipes` | `GET /api/objects/recipes` + prep userfields | Filter recipes by prep lead time for a target date |
 | `grocy_get_recipe` | `GET /api/objects/recipes/{id}` + `recipes_pos_resolved` | Recipe + ingredient amounts, stock, shortfall, prep steps |
 | `grocy_create_recipe` | `POST /api/objects/recipes` + `recipes_pos` | New recipe with optional ingredients and prep steps |
 | `grocy_update_recipe` | `PUT /api/objects/recipes/{id}` | Update name/servings/description/prep steps |
@@ -159,6 +161,11 @@ consume stock.
 4. Deleting a plan removes linked tasks.
 5. `grocy_log_meal` warns when the recipe has prep steps, because logging an
    already-eaten meal does not create or complete prep tasks.
+6. `grocy_create_meal_plan` and `plan_week_meals` refuse a recipe whose prep
+   lead time has already passed. `allow_past_prep=true` records the meal when
+   the prep was done already and skips scheduling past-due tasks.
+7. `grocy_list_recipes` and `grocy_find_recipe` show compact prep summaries;
+   `grocy_list_feasible_recipes` filters by the meal date.
 
 ### 1.8 Meal logging (implemented)
 
@@ -272,12 +279,12 @@ Grocy tasks for each recipe's prep steps; use `false` to plan without reminders.
 ### Phase 2 — Planning, recipes, prep, and meal logging (implemented)
 - Grocy: `list_meal_plans`, `create_meal_plan`, `update_meal_plan`,
   `delete_meal_plan`, `list_meal_plan_sections`, `list_recipes`,
-  `find_recipe`, `find_product`, `get_recipe`, `create_recipe`, `update_recipe`,
-  `add_recipe_ingredient`, `update_recipe_ingredient`,
-  `remove_recipe_ingredient`, `create_quantity_unit`,
-  `add_recipe_to_shopping_list`, `consume_recipe`, `consume_stock`,
-  `inventory_stock`, `log_meal`, `schedule_meal_prep`, `list_tasks`,
-  `complete_task`
+  `find_recipe`, `list_feasible_recipes`, `find_product`, `get_recipe`,
+  `create_recipe`, `update_recipe`, `add_recipe_ingredient`,
+  `update_recipe_ingredient`, `remove_recipe_ingredient`,
+  `create_quantity_unit`, `add_recipe_to_shopping_list`, `consume_recipe`,
+  `consume_stock`, `inventory_stock`, `log_meal`, `schedule_meal_prep`,
+  `list_tasks`, `complete_task`
 - Recipe prep steps are stored in `recipes.userfields.prep`; planned meals get
   linked Grocy tasks (overnight soaking included), and plan changes/deletes
   keep those tasks in sync.
@@ -407,6 +414,9 @@ Grocy tasks for each recipe's prep steps; use `false` to plan without reminders.
     `recipes.userfields.prep`); meal planning creates linked Grocy tasks due
     `days_before` the meal. Prep never changes stock. `grocy_log_meal` warns
     instead of silently creating retroactive prep tasks.
+12. **Same-day feasibility:** recipe discovery includes prep summaries, and
+    `grocy_list_feasible_recipes` filters recipes by lead time for a target
+    date. Planning blocks past prep unless `allow_past_prep=true`.
 
 ### Still open
 1. **Idempotency:** should composite tools accept a client-supplied

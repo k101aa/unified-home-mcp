@@ -235,6 +235,14 @@ grocy_update_recipe(
 `days_before=0` means same-day prep. Prep steps are metadata only: soaking does
 not consume stock or move inventory.
 
+Before suggesting recipes for a specific day, call
+`grocy_list_feasible_recipes(meal_date="2026-10-26", as_of_date="2026-10-26")`.
+It separates recipes whose prep lead time fits from those that are already too
+late, and shows the prep each blocked recipe needs. `grocy_list_recipes` and
+`grocy_find_recipe` also include a compact prep summary. Recipes with no prep
+metadata are marked `prep=none recorded`, so add prep steps to any recipe that
+needs advance work.
+
 Planning a meal creates one Grocy task per prep step automatically:
 
 ```text
@@ -255,6 +263,11 @@ plan removes them. After editing a recipe's prep steps, refresh an existing plan
 with `grocy_schedule_meal_prep(meal_plan_id=..., force=true)`. `grocy_log_meal`
 is for a meal that has already been eaten: it records the meal and warns that it
 did not create or complete prep tasks.
+
+`grocy_create_meal_plan` and `plan_week_meals` refuse to plan a recipe whose
+prep lead time has already passed. If the prep was already done, pass
+`allow_past_prep=true`; the meal is created without creating past-due prep
+tasks.
 
 ## Running a server
 
@@ -352,8 +365,9 @@ Tested against **Grocy 4.6.0** and **Firefly III 6.7.8**.
 | `grocy_add_stock` | Add stock (purchase) |
 | `grocy_consume_stock` | Consume/use up stock |
 | `grocy_inventory_stock` | Set counted stock (correction) |
-| `grocy_list_recipes` | List normal recipes (hides Grocy shadow recipes) |
-| `grocy_find_recipe` | Find a recipe by exact/partial name |
+| `grocy_list_recipes` | List normal recipes with prep summaries |
+| `grocy_find_recipe` | Find a recipe by exact/partial name with prep summary |
+| `grocy_list_feasible_recipes` | Filter recipes by prep lead time for a target date |
 | `grocy_find_product` | Find a product with stock, unit, location, and group |
 | `grocy_get_recipe` | Get a recipe, servings, ingredients, and prep steps |
 | `grocy_create_recipe` | Create a recipe with optional ingredients and prep steps |
@@ -366,7 +380,7 @@ Tested against **Grocy 4.6.0** and **Firefly III 6.7.8**.
 | `grocy_consume_recipe` | Consume a recipe's ingredients from stock |
 | `grocy_list_meal_plan_sections` | List breakfast/lunch/dinner sections |
 | `grocy_list_meal_plans` | List meal plans by date range |
-| `grocy_create_meal_plan` | Create one meal plan entry (supports `done`) |
+| `grocy_create_meal_plan` | Create one meal plan entry (supports `done`; blocks past prep) |
 | `grocy_update_meal_plan` | Update a meal plan entry |
 | `grocy_delete_meal_plan` | Delete a meal plan entry and its prep tasks (explicit) |
 | `grocy_list_tasks` | List open tasks, including linked meal-prep reminders |
@@ -389,7 +403,7 @@ Tested against **Grocy 4.6.0** and **Firefly III 6.7.8**.
 |---|---|
 | `connection_check` | Verify Grocy + Firefly connectivity |
 | `log_purchase` | Firefly withdrawal + Grocy stock/shopping update |
-| `plan_week_meals` | Create a week of meal plans and schedule prep tasks |
+| `plan_week_meals` | Create a week of meal plans, schedule prep, and block past prep |
 
 ## Development
 

@@ -32,6 +32,7 @@ EXPECTED_TOOLS = {
     "grocy_get_recipe",
     "grocy_get_stock",
     "grocy_inventory_stock",
+    "grocy_list_feasible_recipes",
     "grocy_list_locations",
     "grocy_list_meal_plan_sections",
     "grocy_list_meal_plans",

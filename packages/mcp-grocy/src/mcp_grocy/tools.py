@@ -145,11 +145,15 @@ def _matches(value: str | int, items: list[dict[str, Any]]) -> list[dict[str, An
 def _recipe_choice_lines(recipes: list[dict[str, Any]]) -> str:
     if not recipes:
         return "(no recipes)"
-    return "\n".join(
-        f"- {recipe.get('name')} (id={recipe.get('id')}, "
-        f"base_servings={recipe.get('base_servings')})"
-        for recipe in recipes
-    )
+    lines = []
+    for recipe in recipes:
+        steps = _prep_steps_from_userfields(recipe.get("userfields"))
+        lines.append(
+            f"- {recipe.get('name')} (id={recipe.get('id')}, "
+            f"base_servings={recipe.get('base_servings')}, "
+            f"{_prep_summary(steps)})"
+        )
+    return "\n".join(lines)
 
 
 def _stock_amount(stock: dict[str, Any]) -> float:
@@ -250,6 +254,57 @@ def _prep_step_lines(steps: list[PrepStep]) -> list[str]:
         note = f" — {step.note}" if step.note else ""
         lines.append(f"- {step.label} ({timing}){note}")
     return lines
+
+
+def _prep_summary(steps: list[PrepStep]) -> str:
+    """Return a compact, one-line prep summary for recipe lists."""
+    if not steps:
+        return "prep=none recorded"
+    parts = []
+    for step in steps:
+        timing = "same day" if step.days_before == 0 else f"{step.days_before}d before"
+        parts.append(f"{timing}: {step.label}")
+    return "prep=" + "; ".join(parts)
+
+
+def _prep_required_days(steps: list[PrepStep]) -> int:
+    """Return the longest prep lead time in whole days."""
+    return max((step.days_before for step in steps), default=0)
+
+
+def _prep_lead_time_issue(
+    steps: list[PrepStep],
+    meal_day: str,
+    as_of: date | None = None,
+) -> str | None:
+    """Explain why a recipe cannot be ready for ``meal_day``, if it cannot."""
+    try:
+        target = date.fromisoformat(meal_day)
+    except ValueError:
+        return None
+    today = as_of or date.today()
+    available_days = (target - today).days
+    required_days = _prep_required_days(steps)
+    if required_days <= available_days:
+        return None
+    return (
+        f"needs {required_days} day(s) of prep before {meal_day}, but only "
+        f"{max(available_days, 0)} day(s) remain ({_prep_summary(steps)})"
+    )
+
+
+async def prep_issue_for_recipe(
+    grocy: GrocyClient,
+    recipe_id: int,
+    meal_day: str,
+) -> str | None:
+    """Return a prep-lead-time issue for one recipe and meal date."""
+    recipe = await grocy.get_recipe(recipe_id)
+    steps = _prep_steps_from_userfields(recipe.get("userfields"))
+    issue = _prep_lead_time_issue(steps, meal_day)
+    if issue is None:
+        return None
+    return f"Recipe '{recipe.get('name')}' {issue}."
 
 
 def _prep_marker(plan_id: int, index: int) -> str:
@@ -989,7 +1044,9 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
     async def grocy_list_recipes() -> str:
         """List normal recipes available for meal plans.
 
-        Grocy's hidden meal-plan shadow recipes are filtered out.
+        Grocy's hidden meal-plan shadow recipes are filtered out. Each line
+        includes a prep summary so make-ahead recipes such as overnight
+        soaking are visible before suggesting or planning a meal.
         """
         recipes = _normal_recipes(await grocy.list_recipes())
         if not recipes:
@@ -1000,7 +1057,8 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
     async def grocy_find_recipe(name: str) -> str:
         """Find a recipe by exact or partial name.
 
-        Use this before logging a meal. If nothing matches, create the recipe
+        Use this before logging a meal. Each match includes its prep summary
+        so make-ahead work is visible. If nothing matches, create the recipe
         with grocy_create_recipe or ask the user for its ingredients.
         """
         if not name.strip():
@@ -1013,6 +1071,70 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
                 f"{_recipe_choice_lines(recipes)}"
             )
         return _recipe_choice_lines(matches)
+
+    @mcp.tool()
+    async def grocy_list_feasible_recipes(
+        meal_date: str | None = None,
+        as_of_date: str | None = None,
+        include_blocked: bool = True,
+    ) -> str:
+        """List recipes whose prep lead time fits a target meal date.
+
+        ``meal_date`` and ``as_of_date`` are ISO dates (YYYY-MM-DD) and both
+        default to today. A recipe with a prep step due N days before the meal
+        is feasible only when at least N days remain. Recipes without prep
+        metadata are treated as same-day recipes and marked
+        ``prep=none recorded``.
+        """
+        try:
+            target = date.fromisoformat(meal_date) if meal_date else date.today()
+            as_of = date.fromisoformat(as_of_date) if as_of_date else date.today()
+        except ValueError as exc:
+            raise ValueError(
+                "meal_date and as_of_date must be ISO dates (YYYY-MM-DD)"
+            ) from exc
+        if target < as_of:
+            raise ValueError("meal_date cannot be before as_of_date")
+
+        recipes = _normal_recipes(await grocy.list_recipes())
+        if not recipes:
+            return "(no recipes)"
+        available_days = (target - as_of).days
+        feasible: list[dict[str, Any]] = []
+        blocked: list[tuple[dict[str, Any], list[PrepStep], int]] = []
+        for recipe in sorted(
+            recipes, key=lambda item: str(item.get("name") or "").lower()
+        ):
+            steps = _prep_steps_from_userfields(recipe.get("userfields"))
+            required_days = _prep_required_days(steps)
+            if required_days <= available_days:
+                feasible.append(recipe)
+            else:
+                blocked.append((recipe, steps, required_days))
+
+        lines = [
+            f"Feasible for {target.isoformat()} "
+            f"(as of {as_of.isoformat()}):",
+        ]
+        lines.append(_recipe_choice_lines(feasible) if feasible else "(none)")
+        if include_blocked:
+            lines.append("")
+            lines.append("Blocked by prep lead time:")
+            if blocked:
+                for recipe, steps, required_days in blocked:
+                    lines.append(
+                        f"- {recipe.get('name')} (id={recipe.get('id')}) - "
+                        f"needs {required_days} day(s) before: "
+                        f"{'; '.join(step.label for step in steps)}"
+                    )
+            else:
+                lines.append("(none)")
+        lines.append("")
+        lines.append(
+            'Note: "prep=none recorded" means no prep steps are configured; '
+            "add them with grocy_update_recipe for accurate filtering."
+        )
+        return "\n".join(lines)
 
     @mcp.tool()
     async def grocy_find_product(name: str) -> str:
@@ -1051,7 +1173,7 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
 
     @mcp.tool()
     async def grocy_get_recipe(recipe_id: int) -> str:
-        """Get a recipe, its servings, and its ingredient positions."""
+        """Get a recipe, its servings, ingredient positions, and prep steps."""
         recipe = await grocy.get_recipe(recipe_id)
         positions = await grocy.list_recipe_positions(recipe_id)
         units = await grocy.list_quantity_units()
@@ -1612,6 +1734,7 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
         note: str | None = None,
         done: bool = False,
         schedule_prep: bool = True,
+        allow_past_prep: bool = False,
     ) -> str:
         """Create one Grocy meal plan entry.
 
@@ -1621,11 +1744,30 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
         create an entry that is already marked as eaten.
 
         ``schedule_prep`` (default true) creates Grocy tasks for the recipe's
-        prep steps, such as soaking dal overnight. Recipes without prep steps
-        are unaffected. Use grocy_schedule_meal_prep to refresh tasks later.
+        prep steps, such as soaking dal overnight. If the prep lead time has
+        already passed, no plan is created unless ``allow_past_prep=true``.
+        Use that only when the prep was already done; prep tasks are then
+        skipped. Use grocy_schedule_meal_prep to refresh tasks later.
         """
         if meal_type not in {"recipe", "product"}:
             raise ValueError("meal_type must be 'recipe' or 'product'")
+        if meal_type == "recipe" and recipe_id is None:
+            raise ValueError("recipe_id is required for meal_type='recipe'")
+        prep_note = ""
+        if meal_type == "recipe" and not done:
+            issue = await prep_issue_for_recipe(grocy, recipe_id, day)
+            if issue is not None:
+                if not allow_past_prep:
+                    return (
+                        f"{issue}\nNo meal plan was created. Choose another "
+                        "recipe, or pass allow_past_prep=true if the prep was "
+                        "already done."
+                    )
+                schedule_prep = False
+                prep_note = (
+                    " Prep was treated as already done; no prep tasks were "
+                    "scheduled."
+                )
         if section is not None:
             resolved_section = _resolve_choice(
                 section,
@@ -1659,7 +1801,7 @@ def register(mcp: FastMCP, grocy: GrocyClient) -> None:
         new_id = result.get("created_object_id") if isinstance(result, dict) else None
         message = (
             f"Created meal plan on {day} ({meal_type}, done={done}): "
-            f"meal_plan_id={new_id}"
+            f"meal_plan_id={new_id}{prep_note}"
         )
         if (
             schedule_prep

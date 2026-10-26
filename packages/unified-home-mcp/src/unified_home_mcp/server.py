@@ -11,6 +11,7 @@ from mcp_firefly.client import FireflyClient
 from mcp_firefly.tools import register as register_firefly
 from mcp_grocy.client import GrocyClient
 from mcp_grocy.models import MealPlanEntry
+from mcp_grocy.tools import prep_issue_for_recipe
 from mcp_grocy.tools import register as register_grocy
 from mcp_grocy.tools import schedule_prep_tasks
 
@@ -165,6 +166,7 @@ async def plan_week_meals(
     meals: list[MealPlanEntry],
     add_to_shopping_list: bool = False,
     schedule_prep: bool = True,
+    allow_past_prep: bool = False,
 ) -> str:
     """Create a week of Grocy meal plans in one call.
 
@@ -175,7 +177,10 @@ async def plan_week_meals(
     ingredients to the Grocy shopping list (deduplicated per recipe).
 
     ``schedule_prep`` (default true) creates Grocy tasks for each recipe's
-    prep steps, such as soaking dal or chole the day before.
+    prep steps, such as soaking dal or chole the day before. A meal whose prep
+    lead time has already passed is reported as a failure and is not created.
+    Pass ``allow_past_prep=true`` only when the prep was already done; its
+    prep tasks are then skipped.
 
     Returns a per-meal report so partial failures are visible.
     """
@@ -199,9 +204,18 @@ async def plan_week_meals(
                 "type": entry.meal_type,
                 "done": 0,
             }
+            prep_issue = None
             if entry.meal_type == "recipe":
                 if entry.recipe_id is None:
                     raise ValueError("recipe_id is required for type='recipe'")
+                prep_issue = await prep_issue_for_recipe(
+                    grocy, entry.recipe_id, day.isoformat()
+                )
+                if prep_issue and not allow_past_prep:
+                    raise ValueError(
+                        f"{prep_issue} Pass allow_past_prep=true if the "
+                        "prep was already done."
+                    )
                 fields["recipe_id"] = entry.recipe_id
                 fields["recipe_servings"] = entry.recipe_servings
             elif entry.meal_type == "product":
@@ -225,8 +239,11 @@ async def plan_week_meals(
                 f"{entry.recipe_id if entry.meal_type == 'recipe' else entry.product_id} "
                 f"(meal_plan_id={new_id})"
             )
+            if prep_issue:
+                lines.append(f"     prep skipped: {prep_issue}")
             if (
                 schedule_prep
+                and prep_issue is None
                 and new_id is not None
                 and entry.meal_type == "recipe"
                 and entry.recipe_id is not None
