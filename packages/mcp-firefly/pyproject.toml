@@ -1,0 +1,22 @@
+[project]
+name = "mcp-firefly"
+version = "0.1.0"
+description = "MCP server for Firefly III personal finance"
+requires-python = ">=3.10"
+dependencies = [
+    "fastmcp>=4.1,<5",
+    "unified-home-core>=0.1.0",
+]
+
+[project.scripts]
+mcp-firefly = "mcp_firefly.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_firefly"]
+
+[tool.uv.sources]
+unified-home-core = { workspace = true }
