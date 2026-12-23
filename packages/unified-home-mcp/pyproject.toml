@@ -7,6 +7,9 @@ dependencies = [
     "fastmcp>=4.1,<5",
     "mcp-grocy>=0.1.0",
     "mcp-firefly>=0.1.0",
+    "mcp-invoices>=0.1.0",
+    "mcp-statements>=0.1.0",
+    "mcp-wardrowbe>=0.1.0",
     "unified-home-core>=0.1.0",
 ]
 
@@ -24,3 +27,6 @@ packages = ["src/unified_home_mcp"]
 unified-home-core = { workspace = true }
 mcp-grocy = { workspace = true }
 mcp-firefly = { workspace = true }
+mcp-statements = { workspace = true }
+mcp-wardrowbe = { workspace = true }
+mcp-invoices = { workspace = true }

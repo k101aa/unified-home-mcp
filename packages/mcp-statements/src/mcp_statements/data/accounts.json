@@ -1,0 +1,29 @@
+{
+  "_help": [
+    "expense_strategy     - 'named' uses a real account for recognised brands and",
+    "                       one bucket for everything else; 'per_merchant' creates",
+    "                       an account per merchant name; 'single' uses one bucket",
+    "fallback_expense_account - where unnamed person-to-person payments land",
+    "revenue_account      - the Firefly revenue account for deposits",
+    "counterparty_types   - account type to create for a transfer target",
+    "credit_cards         - asset accounts that need the ccAsset role",
+    "The names and dates below are examples. Configure your own accounts in the",
+    "runtime data directory so personal account names stay out of the repository."
+  ],
+  "expense_strategy": "named",
+  "fallback_expense_account": "UPI merchants",
+  "revenue_account": "Salary",
+  "counterparty_types": {
+    "Example bank account": "asset",
+    "Example credit card": "asset"
+  },
+  "credit_cards": {
+    "Example credit card": {
+      "credit_card_type": "monthlyFull",
+      "monthly_payment_date": "2026-01-01"
+    }
+  },
+  "currency_code": "INR",
+  "invoice_match_days": 2,
+  "tag": "statement-import"
+}

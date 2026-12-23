@@ -5,14 +5,22 @@ import unittest
 from unified_home_core.urls import (
     normalize_firefly_base_url,
     normalize_grocy_base_url,
+    normalize_wardrowbe_base_url,
 )
 from unified_home_mcp.server import mcp
 
 EXPECTED_TOOLS = {
     "connection_check",
+    "clothing_purchase_status",
+    "log_clothing_purchase",
+    "firefly_create_category",
+    "firefly_create_deposit",
+    "firefly_create_transfer",
     "firefly_create_withdrawal",
+    "firefly_find_by_external_id",
     "firefly_get_account",
     "firefly_list_accounts",
+    "firefly_list_categories",
     "firefly_list_transactions",
     "grocy_add_recipe_ingredient",
     "grocy_add_recipe_to_shopping_list",
@@ -52,8 +60,27 @@ EXPECTED_TOOLS = {
     "grocy_update_product",
     "grocy_update_recipe",
     "grocy_update_recipe_ingredient",
+    "invoice_aliases",
+    "invoice_packs",
+    "invoice_post",
+    "invoice_preview",
     "log_purchase",
     "plan_week_meals",
+    "reconcile_wardrobe_spend",
+    "statement_commit",
+    "statement_import",
+    "statement_resolve",
+    "statement_review",
+    "statement_rollback",
+    "statement_rules",
+    "statement_status",
+    "wardrobe_cost_report",
+    "wardrowbe_analytics",
+    "wardrowbe_connection_check",
+    "wardrowbe_get_item",
+    "wardrowbe_list_item_types",
+    "wardrowbe_list_items",
+    "wardrowbe_wear_stats",
 }
 
 
@@ -100,9 +127,32 @@ class UrlNormalizationTests(unittest.TestCase):
             "https://host/firefly/api",
         )
 
+    def test_wardrowbe_accepts_root_api_and_versioned_forms(self) -> None:
+        self.assertEqual(
+            normalize_wardrowbe_base_url("http://host:8000"),
+            "http://host:8000",
+        )
+        self.assertEqual(
+            normalize_wardrowbe_base_url("http://host:8000/"),
+            "http://host:8000",
+        )
+        self.assertEqual(
+            normalize_wardrowbe_base_url("http://host:8000/api"),
+            "http://host:8000",
+        )
+        self.assertEqual(
+            normalize_wardrowbe_base_url("http://host:8000/api/v1"),
+            "http://host:8000",
+        )
+        self.assertEqual(
+            normalize_wardrowbe_base_url("https://host/wardrobe/api/v1/"),
+            "https://host/wardrobe",
+        )
+
     def test_empty_urls_stay_empty(self) -> None:
         self.assertEqual(normalize_grocy_base_url(""), "")
         self.assertEqual(normalize_firefly_base_url(""), "")
+        self.assertEqual(normalize_wardrowbe_base_url(""), "")
 
 
 if __name__ == "__main__":

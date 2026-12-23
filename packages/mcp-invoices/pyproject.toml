@@ -1,0 +1,24 @@
+[project]
+name = "mcp-invoices"
+version = "0.1.0"
+description = "Merchant invoice ingestion for Grocy and Firefly in the unified home MCP"
+requires-python = ">=3.10"
+dependencies = [
+    "fastmcp>=4.1,<5",
+    "unified-home-core>=0.1.0",
+    "mcp-firefly>=0.1.0",
+    "mcp-grocy>=0.1.0",
+    "pdfplumber>=0.11,<0.12",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/mcp_invoices"]
+
+[tool.uv.sources]
+unified-home-core = { workspace = true }
+mcp-firefly = { workspace = true }
+mcp-grocy = { workspace = true }

@@ -22,6 +22,22 @@ def normalize_grocy_base_url(url: str) -> str:
     return base
 
 
+def normalize_wardrowbe_base_url(url: str) -> str:
+    """Return the wardrowbe root URL, without ``/api/v1``.
+
+    Accepts a bare host, a reverse-proxy subpath, ``/api``, or ``/api/v1``.
+    The client appends the versioned path (``/api/v1/...``) itself.
+    """
+    base = _clean(url)
+    if not base:
+        return ""
+    base = re.sub(r"/api/v\d+$", "", base, flags=re.IGNORECASE).rstrip("/")
+    base = re.sub(r"/v\d+$", "", base, flags=re.IGNORECASE).rstrip("/")
+    while re.search(r"/api$", base, flags=re.IGNORECASE):
+        base = base[: -len("/api")].rstrip("/")
+    return base
+
+
 def normalize_firefly_base_url(url: str) -> str:
     """Return the Firefly III API base URL ending in ``/api``.
 

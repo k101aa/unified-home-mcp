@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "_help": [
+    "Rules are checked in order against the lowercased particulars; first match wins.",
+    "match    - substring of the narration (case-insensitive)",
+    "vpa      - exact VPA, when the narration alone is ambiguous",
+    "action   - withdrawal | deposit | transfer | skip",
+    "confirm  - true means the row still needs a human/agent decision before commit",
+    "Merchant names are matched against particulars + VPA to name the counterparty.",
+    "The rules below are examples only. Add your own in the runtime data directory",
+    "(statement_rules with action=add_rule) so personal identifiers stay out of the repository."
+  ],
+  "merchants": [
+    {
+      "match": "zomato",
+      "name": "Zomato"
+    },
+    {
+      "match": "jiomobility",
+      "name": "Jio"
+    },
+    {
+      "match": "bdsi@hdfcbank",
+      "name": "Spotify"
+    },
+    {
+      "match": "eatclub",
+      "name": "EatClub"
+    },
+    {
+      "match": "blinkit",
+      "name": "Blinkit"
+    },
+    {
+      "match": "blinkcommerce",
+      "name": "Blinkit"
+    },
+    {
+      "match": "swiggy",
+      "name": "Swiggy"
+    },
+    {
+      "match": "zepto",
+      "name": "Zepto"
+    },
+    {
+      "match": "1mgtechnologies",
+      "name": "Tata 1mg"
+    },
+    {
+      "match": "hyperpg",
+      "name": "Snabbit"
+    },
+    {
+      "match": "pronto",
+      "name": "Pronto"
+    },
+    {
+      "match": "rxair",
+      "name": "District"
+    },
+    {
+      "match": "pineax",
+      "name": "Pine Labs"
+    },
+    {
+      "match": "payu@axisbank",
+      "name": "Navi"
+    },
+    {
+      "match": "bharatpe",
+      "name": "BharatPe merchant"
+    }
+  ],
+  "rules": [
+    {
+      "id": "card-payment",
+      "match": "mb ft/",
+      "action": "transfer",
+      "merchant": "Example credit card",
+      "counterparty": "Example credit card",
+      "category": "",
+      "note": "Money out to a credit card bill. Booked as a withdrawal it inflates expenses and double-counts whatever the card bought."
+    }
+  ]
+}

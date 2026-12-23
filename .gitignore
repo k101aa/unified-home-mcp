@@ -4,9 +4,20 @@ __pycache__/
 .venv/
 venv/
 .env
+.env.*
+!.env.example
 dist/
 build/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
 .DS_Store
+
+# Local runtime state and personal source documents
+*.db
+*.sqlite
+*.sqlite3
+*.pdf
+*.csv
+statements/
+invoices/

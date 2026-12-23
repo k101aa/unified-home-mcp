@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 from fastmcp import FastMCP
@@ -14,14 +15,32 @@ from mcp_grocy.models import MealPlanEntry
 from mcp_grocy.tools import prep_issue_for_recipe
 from mcp_grocy.tools import register as register_grocy
 from mcp_grocy.tools import schedule_prep_tasks
+from mcp_invoices import InvoiceState, register_invoices
+from mcp_statements import StatementSettings, Store, register_statements
+from mcp_wardrowbe.client import WardrowbeClient
+from mcp_wardrowbe.report import (
+    build_cost_rows,
+    format_money,
+    never_worn_value,
+    reconcile_spend,
+)
+from mcp_wardrowbe.tools import register as register_wardrowbe
+from .clothing import register_clothing
 
 mcp = FastMCP("unified-home-mcp")
 
 grocy = GrocyClient()
 firefly = FireflyClient()
+statements = Store(StatementSettings())
+invoices = InvoiceState()
+wardrowbe = WardrowbeClient()
 
 register_grocy(mcp, grocy)
 register_firefly(mcp, firefly)
+register_statements(mcp, statements, firefly)
+register_invoices(mcp, invoices, grocy, firefly)
+register_wardrowbe(mcp, wardrowbe)
+register_clothing(mcp, wardrowbe, firefly)
 
 _WEEKDAYS = [
     "monday",
@@ -78,7 +97,270 @@ async def connection_check() -> str:
     except Exception as exc:  # noqa: BLE001
         results.append(f"Firefly III: FAILED — {firefly_url}: {exc}")
 
+    if wardrowbe.settings.wardrowbe_base_url:
+        wardrowbe_url = wardrowbe.http.base_url
+        try:
+            health = await wardrowbe.get_health()
+            status = (
+                health.get("status", "OK")
+                if isinstance(health, dict)
+                else "OK"
+            )
+            try:
+                me = await wardrowbe.get_me()
+                user = me.get("display_name") or me.get("email") or "?"
+                page = await wardrowbe.list_items(page_size=1)
+                extra = (
+                    f", {page.get('total', 0)} items, "
+                    f"signed in as {user}"
+                )
+            except Exception:  # noqa: BLE001
+                extra = (
+                    ", not authenticated (set WARDROWBE_TOKEN or "
+                    "WARDROWBE_EMAIL)"
+                )
+            results.append(
+                f"Wardrowbe: OK — {wardrowbe_url} ({status}{extra})"
+            )
+        except Exception as exc:  # noqa: BLE001
+            results.append(f"Wardrowbe: FAILED — {wardrowbe_url}: {exc}")
+    else:
+        results.append(
+            "Wardrowbe: not configured (set WARDROWBE_BASE_URL)"
+        )
+
     return "\n".join(results)
+
+
+@mcp.tool()
+async def wardrobe_cost_report(
+    min_price: float = 0.0,
+    include_never_worn: bool = True,
+    limit: int = 20,
+) -> str:
+    """Cost per wear for wardrobe items, ranked highest first.
+
+    Reads every item's ``purchase_price`` and ``wear_count`` from wardrowbe
+    and reports price / wears. Never-worn items are listed separately by price
+    so expensive idle purchases stand out.
+
+    ``min_price`` ignores cheaper items; ``include_never_worn=false`` hides the
+    never-worn section. ``limit`` caps each section (default 20). The currency
+    label comes from ``WARDROWBE_CURRENCY`` (default INR). Read-only.
+    """
+    if min_price < 0:
+        raise ValueError("min_price must be zero or positive")
+    limit = max(1, min(limit, 200))
+
+    items = [item async for item in wardrowbe.iter_items(page_size=100)]
+    rows = build_cost_rows(
+        items,
+        min_price=Decimal(str(min_price)),
+        include_never_worn=include_never_worn,
+    )
+    currency = wardrowbe.settings.wardrowbe_currency or "INR"
+    if not rows:
+        return (
+            "No wardrobe items with a recorded purchase_price"
+            + (f" at or above {min_price}" if min_price else "")
+            + ". Set purchase_price on items in wardrowbe, then retry."
+        )
+
+    worn = [row for row in rows if row.wears > 0]
+    never = [row for row in rows if row.wears == 0]
+    total_wears = sum(row.wears for row in rows)
+    header = f"Wardrobe cost per wear ({currency})"
+    summary = f"{len(rows)} priced items, {total_wears} recorded wears"
+    if never:
+        summary += (
+            f", {len(never)} never worn "
+            f"({format_money(never_worn_value(never), currency)})"
+        )
+    lines = [header, summary]
+
+    if worn:
+        lines.append("")
+        lines.append(
+            f"{'Item':<32} {'Id':<8} {'Price':>16} {'Wears':>5}  "
+            f"{'Cost/wear':>14}  Last worn"
+        )
+        for row in worn[:limit]:
+            last = (row.last_worn_at or "-")[:10]
+            lines.append(
+                f"{row.name[:32]:<32} {row.item_id[:8]:<8} "
+                f"{format_money(row.price, currency):>16} {row.wears:>5}  "
+                f"{format_money(row.cost, currency):>14}  {last}"
+            )
+        if len(worn) > limit:
+            lines.append(f"... {len(worn) - limit} more worn item(s)")
+
+    if never:
+        lines.append("")
+        lines.append(
+            f"Never worn ({len(never)} items, "
+            f"{format_money(never_worn_value(never), currency)}):"
+        )
+        for row in never[:limit]:
+            lines.append(
+                f"{row.name[:32]:<32} {row.item_id[:8]:<8} "
+                f"{format_money(row.price, currency):>16} {'0':>5}  "
+                f"{'-':>14}  never"
+            )
+        if len(never) > limit:
+            lines.append(f"... {len(never) - limit} more never-worn item(s)")
+
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def reconcile_wardrobe_spend(
+    start: str | None = None,
+    end: str | None = None,
+    category_name: str = "Clothing",
+    date_tolerance_days: int = 3,
+    max_pages: int = 20,
+) -> str:
+    """Compare Firefly clothing withdrawals with wardrobe purchase records.
+
+    Pages Firefly withdrawals in the date range, keeps the splits whose
+    category matches ``category_name``, and matches each one to a wardrobe item
+    by amount and purchase date (within ``date_tolerance_days``). Reports both
+    sides of the mismatch; nothing is written.
+
+    ``start``/``end`` are ISO dates and default to the last 365 days.
+    ``max_pages`` bounds the Firefly scan (100 transactions per page).
+    """
+    try:
+        end_date = date.fromisoformat(end) if end else date.today()
+        start_date = (
+            date.fromisoformat(start)
+            if start
+            else end_date - timedelta(days=365)
+        )
+    except ValueError as exc:
+        raise ValueError("start and end must be ISO dates (YYYY-MM-DD)") from exc
+    if start_date > end_date:
+        raise ValueError("start must be on or before end")
+    if date_tolerance_days < 0:
+        raise ValueError("date_tolerance_days must be zero or positive")
+    max_pages = max(1, min(max_pages, 100))
+
+    spends: list[dict[str, Any]] = []
+    try:
+        for page in range(1, max_pages + 1):
+            batch = await firefly.list_transactions(
+                page=page,
+                limit=100,
+                start=start_date.isoformat(),
+                end=end_date.isoformat(),
+                transaction_type="withdrawal",
+            )
+            if not batch:
+                break
+            for group in batch:
+                attributes = group.get("attributes", {})
+                for split in attributes.get("transactions", []) or []:
+                    if (
+                        (split.get("category_name") or "").strip().lower()
+                        != category_name.strip().lower()
+                    ):
+                        continue
+                    spends.append(
+                        {
+                            "date": split.get("date")
+                            or attributes.get("date"),
+                            "amount": split.get("amount"),
+                            "description": split.get("description")
+                            or attributes.get("group_title")
+                            or "",
+                            "reference": split.get("transaction_journal_id")
+                            or split.get("external_id"),
+                        }
+                    )
+            if len(batch) < 100:
+                break
+    except Exception as exc:  # noqa: BLE001
+        return f"Firefly query failed: {exc}"
+
+    items = [item async for item in wardrowbe.iter_items(page_size=100)]
+    in_range = [
+        item
+        for item in items
+        if _purchase_in_range(item, start_date, end_date)
+    ]
+    result = reconcile_spend(
+        in_range,
+        spends,
+        date_tolerance_days=date_tolerance_days,
+    )
+    currency = wardrowbe.settings.wardrowbe_currency or "INR"
+
+    lines = [
+        f"{category_name} spend reconciliation "
+        f"({start_date.isoformat()} .. {end_date.isoformat()})",
+        f"Firefly  {len(spends)} withdrawal(s), "
+        f"{format_money(result['spend_total'], currency)}",
+        f"Wardrobe {len(in_range)} priced item(s), "
+        f"{format_money(result['item_total'], currency)}",
+        f"Matched  {len(result['matched'])}, "
+        f"{format_money(result['matched_total'], currency)}",
+    ]
+
+    if result["unmatched_spends"]:
+        lines.append("")
+        lines.append(
+            f"Firefly without a wardrobe item "
+            f"({len(result['unmatched_spends'])}):"
+        )
+        for entry in result["unmatched_spends"][:20]:
+            spend = entry["spend"]
+            lines.append(
+                f"  {str(spend.get('date') or '-')[:10]}  "
+                f"{(spend.get('description') or '-')[:40]:<40} "
+                f"{format_money(entry['amount'], currency):>14}"
+                + (
+                    f"  ({spend.get('reference')})"
+                    if spend.get("reference")
+                    else ""
+                )
+            )
+        if len(result["unmatched_spends"]) > 20:
+            lines.append(
+                f"  ... {len(result['unmatched_spends']) - 20} more"
+            )
+
+    if result["unmatched_items"]:
+        lines.append("")
+        lines.append(
+            f"Wardrobe without a Firefly transaction "
+            f"({len(result['unmatched_items'])}):"
+        )
+        for entry in result["unmatched_items"][:20]:
+            item = entry["item"]
+            lines.append(
+                f"  {str(item.get('purchase_date') or '-')[:10]}  "
+                f"{(item.get('name') or item.get('type') or '-')[:40]:<40} "
+                f"{format_money(entry['price'], currency):>14}"
+            )
+        if len(result["unmatched_items"]) > 20:
+            lines.append(
+                f"  ... {len(result['unmatched_items']) - 20} more"
+            )
+
+    return "\n".join(lines)
+
+
+def _purchase_in_range(
+    item: dict[str, Any], start: date, end: date
+) -> bool:
+    raw = item.get("purchase_date")
+    if not raw:
+        return True
+    try:
+        purchased = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return True
+    return start <= purchased <= end
 
 
 @mcp.tool()

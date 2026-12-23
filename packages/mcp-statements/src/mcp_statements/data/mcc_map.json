@@ -1,0 +1,21 @@
+{
+  "categories": {
+    "4121": "Transport",
+    "4814": "Mobile & Internet",
+    "4899": "Subscriptions",
+    "4900": "Utilities",
+    "5411": "Groceries",
+    "5451": "Groceries",
+    "5811": "Food delivery",
+    "5812": "Restaurants",
+    "5814": "Food delivery",
+    "5912": "Health",
+    "5992": "Gifts",
+    "6012": "Shopping",
+    "7230": "Personal care",
+    "7349": "Home services",
+    "7407": "Uncategorised"
+  },
+  "ambiguous": ["4900", "5992", "6012", "7230", "7407"],
+  "note": "ambiguous codes map to a plausible category but are flagged for review above the amount threshold; the code alone does not identify the merchant."
+}

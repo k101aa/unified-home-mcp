@@ -3,12 +3,12 @@
 [![CI](https://github.com/yushowcase/unified-home-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/yushowcase/unified-home-mcp/actions/workflows/ci.yml)
 
 A monorepo of [Model Context Protocol](https://modelcontextprotocol.io) servers
-for self-hosted home services — currently **Grocy** and **Firefly III**, with
-**wardrowbe** planned.
+for self-hosted home services — **Grocy**, **Firefly III**, and **wardrowbe**.
 
-The headline feature is the **unified aggregator**, which re-exports the
-per-service tools *and* adds cross-service tools like `log_purchase` that record
-spend in Firefly III and update Grocy stock or shopping lists in one call.
+The **unified aggregator** re-exports the per-service tools, adds cross-service
+composites such as `log_purchase`, and composes the invoice and bank-statement
+reconciliation workflows. Every supervised write has a preview and explicit
+confirmation path.
 
 ## Packages
 
@@ -17,9 +17,12 @@ spend in Firefly III and update Grocy stock or shopping lists in one call.
 | `packages/core` | — | Shared HTTP, config, TLS, and error handling |
 | `packages/mcp-grocy` | `mcp-grocy` | Grocy-only MCP server |
 | `packages/mcp-firefly` | `mcp-firefly` | Firefly III-only MCP server |
+| `packages/mcp-invoices` | — | Invoice parsing, product mapping, and posting |
+| `packages/mcp-statements` | — | Bank statement staging and reconciliation |
+| `packages/mcp-wardrowbe` | `mcp-wardrowbe` | wardrowbe read-only MCP server |
 | `packages/unified-home-mcp` | `unified-home-mcp` | All tools + composite tools |
 
-Install only what you need, or the aggregator for everything.
+Install the per-service packages you need, or the aggregator for everything.
 Requires **Python 3.10 or newer**.
 
 ## Quick start
@@ -33,11 +36,9 @@ python -m venv .venv
 .venv\Scripts\activate        # Windows
 # source .venv/bin/activate   # macOS / Linux
 
-# Install shared core first, then the servers you want
-pip install -e packages/core
-pip install -e packages/mcp-grocy
-pip install -e packages/mcp-firefly
-pip install -e packages/unified-home-mcp
+# Install every local workspace package in one resolution pass.
+# The workspace packages are not published yet, so they must be listed here.
+pip install -e packages/core -e packages/mcp-grocy -e packages/mcp-firefly -e packages/mcp-invoices -e packages/mcp-statements -e packages/mcp-wardrowbe -e packages/unified-home-mcp
 
 cp .env.example .env          # fill in your credentials
 unified-home-mcp
@@ -75,6 +76,15 @@ FIREFLY_BASE_URL=http://firefly.local:8080/api
 FIREFLY_ACCESS_TOKEN=your-firefly-personal-access-token
 FIREFLY_VERIFY_SSL=true
 FIREFLY_CA_BUNDLE=
+
+# wardrowbe
+WARDROWBE_BASE_URL=http://wardrowbe.local:8000
+WARDROWBE_TOKEN=
+WARDROWBE_EMAIL=
+WARDROWBE_DISPLAY_NAME=
+WARDROWBE_CURRENCY=INR
+WARDROWBE_VERIFY_SSL=true
+WARDROWBE_CA_BUNDLE=
 ```
 
 - **Grocy key:** Settings → Manage API keys. Grant the permissions you need
@@ -90,8 +100,17 @@ FIREFLY_CA_BUNDLE=
   the conversion later with `grocy_set_unit_conversion`.
 - **Firefly token:** Profile → Personal Access Tokens. Grant read/write on
   accounts, transactions, and categories.
+- **wardrowbe auth:** every route needs a Bearer JWT. Set `WARDROWBE_TOKEN` to
+  reuse one, or set `WARDROWBE_EMAIL` on an instance running with `DEBUG=true`
+  so the client mints one via `/api/v1/auth/sync` and refreshes it after a 401.
+  There is no API-key or client-credentials flow; an OIDC instance needs a user
+  token in `WARDROWBE_TOKEN`.
 - **Self-signed TLS:** set `*_VERIFY_SSL=false` or point `*_CA_BUNDLE` at a PEM
   file.
+- **Example defaults:** the seeded statement, invoice, and merchant files use
+  placeholder account names and rules. Configure your own in the runtime data
+  directory (`statement_rules`, `invoice_aliases`, `invoice_packs`) so personal
+  account details and identifiers are not committed to the repository.
 
 ### Base URL formats
 
@@ -151,19 +170,23 @@ grocy_log_meal(
 )
 ```
 
-`grocy_log_meal` does the whole write atomically from the caller's point of
-view:
+`grocy_log_meal` coordinates several writes in one call:
 
 1. Creates the meal-plan entry with `done=0`.
 2. Uses Grocy's hidden `mealplan-shadow` recipe so the meal's servings scale
    correctly.
-3. Consumes whatever ingredients are in stock (partial stock is fine).
-4. Adds only the **shortfall** to the shopping list.
+3. Adds only the **shortfall** to the shopping list.
+4. Consumes whatever ingredients are in stock (partial stock is fine).
 5. Marks the meal-plan entry `done=1`.
 
 The result reports what was consumed and what was added to the shopping list.
 Repeating the same log call returns the existing entry and makes no changes;
 pass `force=true` only to create a second entry.
+
+These writes are coordinated, not transactional across Grocy endpoints. If
+stock consumption fails after the plan or shopping-list write, the call reports
+the failure and leaves the plan pending (`done=0`) for inspection; it does not
+silently roll everything back.
 
 Common cases:
 
@@ -342,6 +365,9 @@ Tested against **Grocy 4.6.0** and **Firefly III 6.7.8**.
   APIs (Grocy 4.x). The `recipes.prep` userfield is created automatically on
   first use; the API key needs task and recipe permissions.
 - Self-hosted TLS: set `*_VERIFY_SSL=false` or point `*_CA_BUNDLE` at a PEM file.
+- wardrowbe: tested against the 1.x API. Tools use `/api/v1`; clothing writes
+  are exposed through `log_clothing_purchase`. The API has no key or client-credentials flow, so
+  `WARDROWBE_TOKEN` or dev-mode `WARDROWBE_EMAIL` is required.
 
 ## Tools
 
@@ -395,22 +421,126 @@ Tested against **Grocy 4.6.0** and **Firefly III 6.7.8**.
 | `firefly_list_accounts` | List accounts |
 | `firefly_get_account` | Get one account |
 | `firefly_create_withdrawal` | Create an expense (currency defaults to account, date to today) |
+| `firefly_create_deposit` | Create income |
+| `firefly_create_transfer` | Move money between asset accounts |
 | `firefly_list_transactions` | List recent transactions |
+| `firefly_find_by_external_id` | Look up a transaction by its external reference |
+| `firefly_list_categories` | List categories |
+| `firefly_create_category` | Create a category |
+
+### wardrowbe
+
+| Tool | Description |
+|---|---|
+| `wardrowbe_connection_check` | Verify URL, auth mode, token, and item visibility |
+| `wardrowbe_list_items` | List items with price, wear count, and status |
+| `wardrowbe_get_item` | Get one item's price, purchase date, wears, and wash state |
+| `wardrowbe_wear_stats` | Get an item's wear history |
+| `wardrowbe_list_item_types` | List the wardrobe types the instance accepts |
+| `wardrowbe_analytics` | Wardrobe totals, most/least/never worn, and insights |
+
+### Invoices
+
+| Tool | Description |
+|---|---|
+| `invoice_preview` | Parse an invoice and show product, stock, and payment matches without writing |
+| `invoice_post` | Post confirmed invoice lines to Grocy stock and settle the payment in Firefly |
+| `invoice_aliases` | List or add invoice-term to Grocy-product aliases |
+| `invoice_packs` | Set how many stock units one purchased pack contains |
+
+See [reconciliation and recovery rules](docs/RECONCILIATION.md) for the checks
+that block unsafe writes.
+
+### Bank statements
+
+| Tool | Description |
+|---|---|
+| `statement_import` | Parse a bank statement PDF or CSV and stage it without posting |
+| `statement_review` | List staged rows that still need a decision |
+| `statement_resolve` | Record the action, merchant, category, or counterparty for one row |
+| `statement_status` | Show staged, committed, and live account status |
+| `statement_commit` | Validate and post or adopt staged transactions |
+| `statement_rollback` | Remove transactions created by this import |
+| `statement_rules` | Inspect or extend the merchant and classification rules |
 
 ### Unified
 
 | Tool | Description |
 |---|---|
-| `connection_check` | Verify Grocy + Firefly connectivity |
+| `connection_check` | Verify Grocy + Firefly + wardrowbe connectivity |
 | `log_purchase` | Firefly withdrawal + Grocy stock/shopping update |
 | `plan_week_meals` | Create a week of meal plans, schedule prep, and block past prep |
+| `wardrobe_cost_report` | Cost per wear from wardrobe price + wear count, plus never worn |
+| `reconcile_wardrobe_spend` | Match Firefly clothing withdrawals to wardrobe purchases |
+| `log_clothing_purchase` | Preview/create a photo-backed clothing purchase, or reuse an imported Firefly payment |
+| `clothing_purchase_status` | Inspect durable purchase progress and partial failures |
+
+### Clothing purchases: two paths
+
+Both paths default to **preview** (`dry_run=true`). Use a stable `purchase_key`
+and pass `dry_run=false` explicitly after checking the preview. `image_path`
+is on the MCP host (not the browser device or Docker server). PNG, JPEG and
+WebP are supported up to 10 MiB. AI tagging is opt-in (`skip_ai=false`).
+
+**New purchase:** record the expense and upload the wardrobe item:
+
+```text
+log_clothing_purchase(
+  purchase_key="uniqlo-receipt-2026-12-17-shirt",
+  image_path="D:/photos/shirt.jpg", name="Navy overshirt", item_type="top",
+  brand="Uniqlo", firefly_account_id="3", amount="2990.00",
+  purchase_date="2026-12-17", currency_code="INR", merchant="Uniqlo"
+)
+```
+
+**Already imported statement:** after `statement_commit`, identify the Firefly
+transaction using `firefly_find_by_external_id`/`firefly_list_transactions`,
+then attach a photo without posting another withdrawal:
+
+```text
+log_clothing_purchase(
+  purchase_key="statement-clothing-8842",
+  firefly_transaction_id="8842",
+  image_path="D:/photos/shirt.jpg", name="Navy overshirt", item_type="top"
+)
+```
+
+The existing-payment path derives price/date/merchant from Firefly and rejects
+overrides. Split transaction groups require `firefly_journal_id` to select
+one withdrawal. This slice supports **one item per selected split**, not a
+multi-item basket total. Refunds/transfers and foreign-currency purchases are
+rejected; currency must match `WARDROWBE_CURRENCY`. No Grocy stock is changed,
+and statement review/commit remains a separate, explicit workflow.
+
+Progress is stored in `WARDROWBE_PURCHASE_LEDGER` (see `.env.example`). Preserve
+and share this ledger across all processes writing to the same services.
+Changing a completed key's arguments is rejected, and each selected Firefly
+journal can be linked once per backend pair and wardrobe user. The item notes
+also retain a `[uhm:firefly:<transaction>:<journal>]` reference.
+
+If metadata PATCH fails after upload, retry **identical arguments with the same
+key** to finish without re-creating the payment or item. If a create request
+fails or its response is lost, `clothing_purchase_status(purchase_key="...")`
+reports `firefly_pending` or `wardrobe_pending`: inspect the remote services
+before any operator repair. Do not delete the ledger or switch keys to retry.
+There is no automatic rollback or automatic recovery of an uncertain create.
+Dev authentication can sync the user profile; preview mode performs no auth
+sync, item creation, financial posting, or ledger writes.
 
 ## Development
 
+### Bank/Blinkit reconciliation
+
+Bank commits and Blinkit invoice posting now block failed arithmetic, missing
+balances/identity, unresolved rows, and ambiguous payment reuse. Payment matching
+checks account, currency, withdrawal direction, merchant, amount and date; it
+does not rely on amount alone. Both import orders are supported, sequentially.
+Invoice attempts are reserved before stock writes to stop unsafe retries after
+partial failures. See [reconciliation and recovery rules](docs/RECONCILIATION.md).
+
 ```bash
-# Install shared core first, then everything else in editable mode
-pip install -e packages/core
-pip install -e packages/mcp-grocy packages/mcp-firefly packages/unified-home-mcp
+# Install every workspace package in editable mode, in one resolution pass
+pip install -e packages/core -e packages/mcp-grocy -e packages/mcp-firefly -e packages/mcp-invoices -e packages/mcp-statements -e packages/mcp-wardrowbe -e packages/unified-home-mcp
 
 # Compile-check
 python -m compileall packages
@@ -422,8 +552,8 @@ python -m unittest discover -s tests -v
 unified-home-mcp
 ```
 
-See `FEATURES.md` for the full planned tool surface and `ARCHITECTURE.md` for
-the repository/packaging rationale.
+See `FEATURES.md` for the current and planned tool surface and
+`ARCHITECTURE.md` for the repository/packaging rationale.
 
 ## License
 

@@ -1,25 +1,32 @@
 # Architecture & Repository Strategy
 
-> **Current status:** this repository contains the source monorepo and tested
-> editable installs. PyPI releases, Docker images, a docs site, and release
-> automation are planned; CI runs from GitHub Actions.
+> **Current status:** this repository contains the source monorepo, tested
+> editable installs, local reconciliation documentation, and a GitHub Actions CI
+> workflow. PyPI releases, Docker images, and release automation are planned and
+> are not available yet.
 
 ## Decision
 
 **One monorepo** containing:
 
 1. A shared core package (HTTP, config, errors)
-2. One standalone MCP server per service (`mcp-grocy`, `mcp-firefly`, later `mcp-wardrowbe`)
-3. One **unified aggregator** server (`unified-home-mcp`) that depends on the
-   per-service packages and adds cross-service composite tools
+2. One standalone MCP server per service (`mcp-grocy`, `mcp-firefly`, `mcp-wardrowbe`)
+3. Two workflow packages (`mcp-invoices`, `mcp-statements`) shared by the
+   aggregator and tested independently
+4. One **unified aggregator** server (`unified-home-mcp`) that depends on the
+   service and workflow packages and adds cross-service composite tools
 
-Users choose their entry point (once the packages are published):
+Until the packages are published, install all seven workspace packages from
+this checkout in one resolution pass:
 
-- `pip install mcp-grocy` → Grocy only
-- `pip install mcp-firefly` → Firefly only
-- `pip install unified-home-mcp` → everything + composite tools
+```bash
+pip install -e packages/core -e packages/mcp-grocy -e packages/mcp-firefly \
+  -e packages/mcp-invoices -e packages/mcp-statements -e packages/mcp-wardrowbe \
+  -e packages/unified-home-mcp
+```
 
-Until then, install the packages from this checkout in editable mode.
+Once published, users will be able to choose an entry point such as
+`pip install unified-home-mcp` for everything plus composites.
 
 ---
 
@@ -77,7 +84,9 @@ unified-home-mcp/                     # repo root
 │   │   │   ├── tools.py
 │   │   │   └── server.py             # console script: mcp-firefly
 │   │   └── pyproject.toml
-│   ├── mcp-wardrowbe/                # later
+│   ├── mcp-invoices/                 # invoice parsing and posting
+│   ├── mcp-statements/               # bank statement staging and reconciliation
+│   ├── mcp-wardrowbe/
 │   │   └── ...
 │   └── unified-home-mcp/
 │       ├── src/unified_home_mcp/
@@ -87,7 +96,8 @@ unified-home-mcp/                     # repo root
 ├── docker/                           # planned
 │   ├── Dockerfile
 │   └── docker-compose.yml
-├── docs/                             # planned
+├── docs/
+│   └── RECONCILIATION.md             # statement/invoice safety rules
 ├── .github/workflows/
 │   ├── ci.yml                        # compile + unit tests
 │   └── release.yml                   # planned: per-package tags
@@ -96,9 +106,9 @@ unified-home-mcp/                     # repo root
 
 ## Packaging (Python)
 
-- Use **uv workspaces** (or Poetry workspace) so packages share a lockfile but
-  version independently.
-- Each package is published to PyPI separately.
+- Use **uv workspaces** so packages share a lockfile but version independently.
+- Local installation uses editable installs from this checkout. Publishing each
+  package to PyPI is future work, not a current distribution channel.
 - Console scripts:
   - `mcp-grocy`
   - `mcp-firefly`
@@ -149,14 +159,16 @@ MCP dependencies.
 
 ## Distribution
 
-| Channel | What ships |
-|---|---|
-| PyPI | `mcp-grocy`, `mcp-firefly`, `mcp-wardrowbe`, `unified-home-mcp` |
-| Docker Hub / GHCR | `unified-home-mcp` (stdio + optional HTTP transport) |
-| MCP registries | List the aggregator; list per-service servers separately |
-| Docs site | One landing page, per-service pages |
+| Channel | Status | What ships |
+|---|---|---|
+| GitHub source | Current | All workspace packages, tests, and documentation |
+| Local pip/uv install | Current | Editable installs from this checkout |
+| PyPI | Planned | Per-package releases |
+| Docker Hub / GHCR | Planned | Aggregator image with stdio and optional HTTP transport |
+| MCP registries | Planned | Aggregator and per-service listings |
 
-The Docker image is the easiest "just works" path for self-hosters.
+A Docker image would be the easiest path for self-hosters once it exists; it is
+not part of this checkout yet.
 
 ---
 
@@ -179,6 +191,7 @@ existing MCP server's code, check its license first.
 |---|---|---|
 | 1 | `core`, `mcp-grocy`, `mcp-firefly`, `unified-home-mcp` | `log_purchase` |
 | 2 | + meal/recipe tools in `mcp-grocy` | `plan_week_meals`, `shop_from_meal_plan`, `cook_recipe` |
+| 2.5 | + `mcp-invoices`, `mcp-statements` | Invoice/statement reconciliation |
 | 3 | + budgets/analytics | `reconcile_grocery_spend`, `log_grocery_trip` |
 | 4 | + `mcp-wardrowbe` | `log_clothing_purchase` |
 
@@ -189,5 +202,8 @@ existing MCP server's code, check its license first.
 - **One repo.** Monorepo.
 - **Multiple packages**, one per service, plus a shared core.
 - **One aggregator package** for cross-service tools.
-- Publish each package independently; users install only what they need.
+- Invoice and statement workflows live in their own packages and are composed by
+  the aggregator.
+- Publish each package independently once releases exist; today all seven install
+  from the checkout.
 - Keep composite tools in the aggregator, never in the per-service servers.

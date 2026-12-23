@@ -1,7 +1,8 @@
 # Unified Home MCP — Feature Set
 
-A single MCP server bridging **Grocy**, **Firefly III**, and (later) **wardrowbe**.
-This document defines the intended tool surface, grouped by domain and rollout phase.
+A single MCP server bridging **Grocy**, **Firefly III**, and **wardrowbe**.
+This document lists the current and planned tool surface, grouped by domain and
+rollout phase. Items marked **Planned** are not implemented.
 
 ---
 
@@ -14,7 +15,7 @@ This document defines the intended tool surface, grouped by domain and rollout p
 3. **Reference data is discoverable.** Before creating a product/meal plan, the
    assistant must be able to list valid locations, quantity units, recipes, etc.
 4. **Composite tools are opt-in.** Cross-service tools exist for convenience, but
-   each underlying action is also available atomically.
+   each underlying action is also available as a separate tool call.
 5. **Partial failure is reported, not hidden.** Composite tools return per-step
    results so a Firefly success + Grocy failure is visible.
 6. **Pagination where supported.** List tools accept `page`/`page_size` and
@@ -213,8 +214,8 @@ Behavior:
 |---|---|---|
 | `firefly_list_transactions` | `GET /api/v1/transactions` | Filter by date/type |
 | `firefly_create_withdrawal` | `POST /api/v1/transactions` | Expense (exists) |
-| `firefly_create_deposit` | `POST /api/v1/transactions` | Planned: income |
-| `firefly_create_transfer` | `POST /api/v1/transactions` | Planned: between accounts |
+| `firefly_create_deposit` | `POST /api/v1/transactions` | Implemented: income |
+| `firefly_create_transfer` | `POST /api/v1/transactions` | Implemented: between accounts |
 | `firefly_update_transaction` | `PUT /api/v1/transactions/{id}` | Planned: edit |
 | `firefly_delete_transaction` | `DELETE /api/v1/transactions/{id}` | Planned: remove (explicit) |
 
@@ -222,12 +223,13 @@ Behavior:
 optional `currency_code` (defaults to the account's currency), `category_name`,
 `date` (defaults to today), `destination_name` (merchant/expense account).
 
-### 2.3 Categories / budgets (planned)
+### 2.3 Categories and budgets
 
 | Tool | Firefly endpoint | Purpose |
 |---|---|---|
-| `firefly_list_categories` | `GET /api/v1/categories` | Planned: categories |
-| `firefly_create_category` | `POST /api/v1/categories` | Planned: add category |
+| `firefly_list_categories` | `GET /api/v1/categories` | Implemented: categories |
+| `firefly_create_category` | `POST /api/v1/categories` | Implemented: add category |
+| `firefly_find_by_external_id` | `GET /api/v1/transactions` | Implemented: look up an imported payment by reference |
 | `firefly_list_budgets` | `GET /api/v1/budgets` | Planned: budgets |
 | `firefly_get_budget_summary` | `GET /api/v1/budgets/{id}` | Planned: spend vs. limit |
 
@@ -245,6 +247,9 @@ These are the reason to have a *unified* server rather than three separate ones.
 | `reconcile_grocery_spend` | Grocy purchase history vs Firefly "Groceries" category | Spot mismatches | Planned |
 | `cook_recipe` | Fulfill recipe (consume stock) + optional note | Track consumption | Planned |
 | `log_grocery_trip` | Firefly withdrawal + add stock for N products | Bulk restock in one call | Planned |
+| `wardrobe_cost_report` | Wardrobe purchase price + wear count | Cost per wear and idle never-worn spend | **Implemented** |
+| `log_clothing_purchase` | New Firefly withdrawal OR reuse an existing imported payment + photo-backed wardrobe item | One payment, one wardrobe item, durable retry protection | **Implemented** |
+| `reconcile_wardrobe_spend` | Firefly "Clothing" spend vs wardrobe purchase prices | Spot untracked clothing spend | **Implemented** |
 
 `log_purchase` behavior:
 - `grocy_action`: `stock` (default), `shopping`, `both`, or `none`.
@@ -259,6 +264,27 @@ missing ingredients once per recipe. `schedule_prep=true` (the default) creates
 Grocy tasks for each recipe's prep steps; use `false` to plan without reminders.
 
 > Composite tools report per-step success/failure rather than failing atomically.
+
+### 3.5 Invoice and statement pipelines (implemented)
+
+Two supervised import paths share payment-matching logic:
+
+| Area | Tools | Behaviour |
+|---|---|---|
+| Invoice ingestion | `invoice_preview`, `invoice_post`, `invoice_aliases`, `invoice_packs` | Parse a Blinkit invoice, map lines to Grocy products, add stock, and reuse an existing payment rather than posting twice |
+| Bank statements | `statement_import`, `statement_review`, `statement_resolve`, `statement_status`, `statement_commit`, `statement_rollback`, `statement_rules` | Stage a statement PDF/CSV, require a decision for unresolved rows, validate balances and totals, then post or adopt matching transactions |
+
+Safety rules:
+
+- Previews write nothing. Posting requires an explicit confirmation.
+- Failed arithmetic, missing balances, duplicate invoice identities, unmapped
+  products, and ambiguous payment matches block the write.
+- Invoice attempts are reserved before stock is written, so an uncertain outcome
+  cannot be retried blindly.
+- The two pipelines run sequentially and share local state. They do not provide
+  a distributed lock or automatic rollback.
+
+Full details: [docs/RECONCILIATION.md](docs/RECONCILIATION.md).
 
 ---
 
@@ -288,7 +314,8 @@ Grocy tasks for each recipe's prep steps; use `false` to plan without reminders.
 - Recipe prep steps are stored in `recipes.userfields.prep`; planned meals get
   linked Grocy tasks (overnight soaking included), and plan changes/deletes
   keep those tasks in sync.
-- Composite: `plan_week_meals` (per-meal CRUD is also available atomically)
+- Composite: `plan_week_meals` (per-meal CRUD is also available as separate tool
+  calls)
 - Firefly currency now defaults to the account's currency; transaction dates
   default to today; `destination_name` exposes the merchant/expense account.
 - Meal logging uses Grocy's shadow recipe so per-meal servings, partial stock,
@@ -297,14 +324,33 @@ Grocy tasks for each recipe's prep steps; use `false` to plan without reminders.
   `firefly_create_deposit`, `firefly_create_transfer`, `firefly_list_categories`,
   `shop_from_meal_plan`, `cook_recipe`.
 
+### Phase 2.5 — Invoice and statement reconciliation (implemented)
+- `mcp-invoices`: preview/post Blinkit invoices, product aliases, pack sizes
+- `mcp-statements`: staged import, row resolution, balance validation, commit,
+  rollback, and classification rules
+- Shared payment matching prevents double-counting whether the bank statement or
+  the invoice is imported first
+
 ### Phase 3 — Analytics & extras
 - Grocy: chores
 - Firefly: budgets, `update_transaction`
 - Composite: `reconcile_grocery_spend`, `log_grocery_trip`
 
-### Phase 4 — wardrowbe
-- Wardrobe item CRUD (requires image upload)
-- `log_clothing_purchase` tying wardrobe + Firefly + optional Grocy
+### Phase 4 — wardrowbe (started)
+- Read-only `mcp-wardrowbe`: `wardrowbe_connection_check`, `list_items`, `get_item`,
+  `wear_stats`, `list_item_types`, `analytics`
+- Auth: `WARDROWBE_TOKEN`, or `WARDROWBE_EMAIL` on a `DEBUG=true` instance to
+  mint/refresh a JWT through `/api/v1/auth/sync`
+- Composite `wardrobe_cost_report`: cost per wear from `purchase_price` +
+  `wear_count`, with never-worn items ranked separately
+- Composite `reconcile_wardrobe_spend`: matches Firefly "Clothing"
+  withdrawals to wardrobe purchases by amount and date
+- Composite `log_clothing_purchase`: preview by default; new expense + photo
+  upload + purchase metadata, or reuse an existing Firefly withdrawal/split
+  after statement commit without posting money again. Local durable progress
+  guards retries; `clothing_purchase_status` exposes partial/uncertain outcomes.
+- Still planned: standalone wardrobe item CRUD, multi-item receipt allocation,
+  and optional Grocy shopping-list integration for clothing.
 
 ---
 
@@ -380,8 +426,8 @@ Grocy tasks for each recipe's prep steps; use `false` to plan without reminders.
 4. Optional Streamable HTTP transport.
 5. Dockerfile + published image for one-command deployment.
 6. Configurable timezone for Firefly date defaults.
-5. Normalize Firefly transaction writes into the grouped `transactions` shape.
-6. Permission-aware error messages for Grocy API keys.
+7. Normalize Firefly transaction writes into the grouped `transactions` shape.
+8. Permission-aware error messages for Grocy API keys.
 
 ---
 

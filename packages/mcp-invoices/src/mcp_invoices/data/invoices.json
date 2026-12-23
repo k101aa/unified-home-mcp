@@ -1,0 +1,10 @@
+{
+  "merchant": "Blinkit",
+  "source_account": "Example savings account",
+  "category": "Groceries",
+  "tag": "blinkit-invoice",
+  "match_days": 2,
+  "currency_code": "INR",
+  "grocy_default_location": "Shelf",
+  "grocy_default_group": "Vegetables"
+}
