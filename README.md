@@ -1,6 +1,6 @@
 # Unified Home MCP
 
-[![CI](https://github.com/yushowcase/unified-home-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/yushowcase/unified-home-mcp/actions/workflows/ci.yml)
+[![CI](https://github.com/k101aa/unified-home-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/k101aa/unified-home-mcp/actions/workflows/ci.yml)
 
 A monorepo of [Model Context Protocol](https://modelcontextprotocol.io) servers
 for self-hosted home services — **Grocy**, **Firefly III**, and **wardrowbe**.
@@ -30,7 +30,7 @@ Requires **Python 3.10 or newer**.
 ### With pip (tested)
 
 ```bash
-git clone https://github.com/yushowcase/unified-home-mcp.git
+git clone https://github.com/k101aa/unified-home-mcp.git
 cd unified-home-mcp
 python -m venv .venv
 .venv\Scripts\activate        # Windows
@@ -47,7 +47,7 @@ unified-home-mcp
 ### With uv (optional)
 
 ```bash
-git clone https://github.com/yushowcase/unified-home-mcp.git
+git clone https://github.com/k101aa/unified-home-mcp.git
 cd unified-home-mcp
 uv sync --all-packages
 cp .env.example .env          # fill in your credentials

@@ -30,3 +30,19 @@ jobs:
 
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Build wheels
+        if: matrix.python-version == '3.13'
+        run: |
+          python -m pip install build
+          for package in packages/*; do
+            python -m build --wheel "$package"
+          done
+
+      - name: Upload wheels
+        if: matrix.python-version == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: wheels
+          path: packages/*/dist/*.whl
+          if-no-files-found: error

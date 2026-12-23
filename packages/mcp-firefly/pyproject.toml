@@ -3,6 +3,7 @@ name = "mcp-firefly"
 version = "0.1.0"
 description = "MCP server for Firefly III personal finance"
 requires-python = ">=3.10"
+license = {file = "LICENSE"}
 dependencies = [
     "fastmcp>=4.1,<5",
     "unified-home-core>=0.1.0",
